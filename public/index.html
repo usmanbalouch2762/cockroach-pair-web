@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ur">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cockroach Pair Web</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #050505; color: #e8e8e8; font-family: system-ui, -apple-system, sans-serif; min-height: 100vh; display: flex; justify-content: center; padding: 24px 14px; }
+  .box { width: 100%; max-width: 430px; }
+  h1 { color: #00ff66; font-size: 26px; text-align: center; margin-bottom: 4px; }
+  .sub { text-align: center; color: #9a9a9a; font-size: 14px; margin-bottom: 22px; }
+  .card { background: #0d0d0d; border: 1px solid #1f1f1f; border-radius: 14px; padding: 18px; margin-bottom: 14px; }
+  label { display: block; font-size: 14px; margin-bottom: 6px; color: #c9c9c9; }
+  input { width: 100%; background: #050505; border: 1px solid #2a2a2a; color: #fff; border-radius: 10px; padding: 13px; font-size: 17px; outline: none; }
+  input:focus { border-color: #00ff66; }
+  button { width: 100%; background: #00ff66; color: #050505; border: none; border-radius: 10px; padding: 14px; font-size: 17px; font-weight: 700; cursor: pointer; margin-top: 12px; }
+  button:disabled { opacity: .5; cursor: wait; }
+  button.ghost { background: transparent; color: #00ff66; border: 1px solid #00ff66; }
+  .hidden { display: none; }
+  .code { font-size: 34px; letter-spacing: 4px; text-align: center; color: #00ff66; font-weight: 800; padding: 12px 0 4px; }
+  .center { text-align: center; }
+  .muted { color: #9a9a9a; font-size: 13px; line-height: 1.5; }
+  .session { font-size: 18px; word-break: break-all; text-align: center; color: #00ff66; font-weight: 700; padding: 10px 0; }
+  ol { padding-left: 20px; font-size: 14px; line-height: 1.7; color: #d5d5d5; }
+  .warn { background: #1a0d0d; border: 1px solid #5a1f1f; color: #ffb3b3; border-radius: 10px; padding: 10px 12px; font-size: 13px; line-height: 1.5; margin-top: 14px; }
+  .ok { color: #00ff66; font-weight: 700; }
+  .err { color: #ff6b6b; font-weight: 700; }
+  .spin { text-align: center; color: #9a9a9a; font-size: 14px; padding: 8px 0; }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>🪳 Cockroach Pair Web</h1>
+  <p class="sub">WhatsApp bot pair karo — QR nahi, sirf code</p>
+
+  <div class="card" id="step1">
+    <label for="number">Apna WhatsApp number likho</label>
+    <input id="number" type="tel" inputmode="numeric" placeholder="923001234567" autocomplete="off">
+    <button id="pairBtn" onclick="requestCode()">Pair Code Lo</button>
+    <p class="muted" style="margin-top:10px">Number country code ke sath likho, baghair + ke. Misal: 923001234567</p>
+  </div>
+
+  <div class="card hidden" id="step2">
+    <p class="center muted">Ye code apne WhatsApp mein likho:</p>
+    <div class="code" id="pairCode">---- ----</div>
+    <ol>
+      <li>Phone pe WhatsApp kholo</li>
+      <li>Settings → Linked Devices → Link a Device</li>
+      <li>"Link with phone number instead" dabao</li>
+      <li>Upar wala code likho</li>
+    </ol>
+    <div class="spin" id="waitMsg">Pair hone ka intezar hai… (3 minute)</div>
+  </div>
+
+  <div class="card hidden" id="step3">
+    <p class="center ok">✅ Pair ho gaya!</p>
+    <p class="center muted" style="margin-top:6px">Tumhara SESSION_ID:</p>
+    <div class="session" id="sessionId"></div>
+    <button onclick="copySession()">Copy Karo</button>
+    <p class="muted" style="margin-top:10px">Ye ID apne bot mein SESSION_ID ki jagah lagao. Kisi ko mat do — is se tumhara WhatsApp khul jata hai.</p>
+  </div>
+
+  <div class="card hidden" id="stepTimeout">
+    <p class="center err">⏰ Time khatam — code expire ho gaya.</p>
+    <p class="center muted" style="margin:8px 0">Dobara try karo.</p>
+    <button class="ghost" onclick="location.reload()">Dobara Try Karo</button>
+  </div>
+
+  <div class="warn">⚠️ SESSION_ID aur pair code kisi ko mat bhejo. Jo in ko paye ga, wo tumhare WhatsApp se bot chala sakta hai.</div>
+</div>
+
+<script>
+let requestId = null;
+let pollTimer = null;
+
+function fmtCode(code) {
+  code = (code || '').replace(/[^A-Za-z0-9]/g, '');
+  return code.length === 8 ? code.slice(0, 4) + '-' + code.slice(4) : code;
+}
+
+async function requestCode() {
+  const btn = document.getElementById('pairBtn');
+  const number = document.getElementById('number').value.trim();
+  if (!number) { alert('Pehle number likho.'); return; }
+  btn.disabled = true;
+  btn.textContent = 'Code ban raha hai…';
+  try {
+    const res = await fetch('/api/pair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ number })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Code nahi ban saka.');
+    requestId = data.requestId;
+    document.getElementById('pairCode').textContent = fmtCode(data.code);
+    document.getElementById('step1').classList.add('hidden');
+    document.getElementById('step2').classList.remove('hidden');
+    pollTimer = setInterval(checkStatus, 3000);
+  } catch (e) {
+    alert(e.message);
+    btn.disabled = false;
+    btn.textContent = 'Pair Code Lo';
+  }
+}
+
+async function checkStatus() {
+  try {
+    const res = await fetch('/api/status?id=' + encodeURIComponent(requestId));
+    const data = await res.json();
+    if (data.status === 'ready') {
+      clearInterval(pollTimer);
+      document.getElementById('sessionId').textContent = data.sessionId;
+      document.getElementById('step2').classList.add('hidden');
+      document.getElementById('step3').classList.remove('hidden');
+    } else if (data.status === 'timeout') {
+      clearInterval(pollTimer);
+      document.getElementById('step2').classList.add('hidden');
+      document.getElementById('stepTimeout').classList.remove('hidden');
+    }
+  } catch (e) { /* agla poll dobara try karega */ }
+}
+
+function copySession() {
+  const t = document.getElementById('sessionId').textContent;
+  if (navigator.clipboard) {
+    navigator.clipboard.writeText(t).then(() => alert('Copy ho gaya!'));
+  } else {
+    prompt('Copy karo:', t);
+  }
+}
+</script>
+</body>
+</html>
